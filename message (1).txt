@@ -1,0 +1,191 @@
+repeat task.wait() until game:IsLoaded()
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+--------------------------------------------------
+-- ⚙️ EINSTELLUNGEN
+--------------------------------------------------
+local AimAssist = {
+	Enabled = false,
+	MaxDistance = 250,
+	LockPart = "HumanoidRootPart",
+	FOVRadius = 150,
+	FollowSpeed = 25
+}
+
+--------------------------------------------------
+-- 💬 GUI: FOV-KREIS & STATUS
+--------------------------------------------------
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AimAssistFOV"
+ScreenGui.Parent = game:GetService("CoreGui")
+
+local Circle = Instance.new("Frame")
+Circle.AnchorPoint = Vector2.new(0.5, 0.5)
+Circle.Position = UDim2.new(0.5, 0, 0.5, 0)
+Circle.Size = UDim2.new(0, AimAssist.FOVRadius * 2, 0, AimAssist.FOVRadius * 2)
+Circle.BackgroundTransparency = 0.9
+Circle.BackgroundColor3 = Color3.fromRGB(0, 200, 255)
+Circle.BorderSizePixel = 2
+Circle.BorderColor3 = Color3.fromRGB(0, 200, 255)
+Circle.Parent = ScreenGui
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(1, 0)
+UICorner.Parent = Circle
+
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(0, 200, 0, 40)
+Status.Position = UDim2.new(0.5, -100, 0.1, 0)
+Status.BackgroundTransparency = 0.4
+Status.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+Status.TextColor3 = Color3.fromRGB(255, 255, 255)
+Status.TextSize = 24
+Status.Font = Enum.Font.GothamBold
+Status.Text = "AIM: OFF"
+Status.Parent = ScreenGui
+
+local function UpdateStatus()
+	Status.Text = AimAssist.Enabled and "AIM: ON" or "AIM: OFF"
+	Status.TextColor3 = AimAssist.Enabled and Color3.fromRGB(0, 255, 100) or Color3.fromRGB(255, 255, 255)
+end
+
+--------------------------------------------------
+-- 🔧 FUNKTIONEN
+--------------------------------------------------
+local pulseActive = false
+local breathing = false
+
+-- Puls beim Kill
+local function PulseHit()
+	if pulseActive then return end
+	pulseActive = true
+	local originalColor = Circle.BorderColor3
+	local tweenIn = TweenService:Create(Circle, TweenInfo.new(0.15, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+		{BorderColor3 = Color3.fromRGB(0, 255, 0), Size = UDim2.new(0, AimAssist.FOVRadius * 2.2, 0, AimAssist.FOVRadius * 2.2)})
+	local tweenOut = TweenService:Create(Circle, TweenInfo.new(0.25, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+		{BorderColor3 = originalColor, Size = UDim2.new(0, AimAssist.FOVRadius * 2, 0, AimAssist.FOVRadius * 2)})
+
+	tweenIn:Play()
+	tweenIn.Completed:Connect(function()
+		tweenOut:Play()
+		tweenOut.Completed:Connect(function()
+			pulseActive = false
+		end)
+	end)
+end
+
+-- Sanfte "Atmen"-Bewegung, solange Ziel aktiv ist
+local function StartBreathing()
+	if breathing then return end
+	breathing = true
+	task.spawn(function()
+		while breathing do
+			local grow = TweenService:Create(Circle, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+				{Size = UDim2.new(0, AimAssist.FOVRadius * 2.05, 0, AimAssist.FOVRadius * 2.05)})
+			local shrink = TweenService:Create(Circle, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+				{Size = UDim2.new(0, AimAssist.FOVRadius * 2, 0, AimAssist.FOVRadius * 2)})
+			grow:Play()
+			grow.Completed:Wait()
+			shrink:Play()
+			shrink.Completed:Wait()
+		end
+	end)
+end
+
+local function StopBreathing()
+	breathing = false
+end
+
+-- Sichtprüfung mit Raycast
+local function GetClosestTarget()
+	local cameraOrigin = Camera.CFrame.Position
+	local mousePos = UIS:GetMouseLocation()
+	local closest, shortest = nil, AimAssist.FOVRadius
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character and plr.Character:FindFirstChild(AimAssist.LockPart) then
+			local part = plr.Character:FindFirstChild(AimAssist.LockPart)
+			local dist3D = (cameraOrigin - part.Position).Magnitude
+			if dist3D < AimAssist.MaxDistance then
+				local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+				if onScreen then
+					local distance2D = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+					if distance2D < shortest then
+						local params = RaycastParams.new()
+						params.FilterType = Enum.RaycastFilterType.Blacklist
+						params.FilterDescendantsInstances = {LocalPlayer.Character}
+						local result = workspace:Raycast(cameraOrigin, (part.Position - cameraOrigin).Unit * dist3D, params)
+
+						if not result or result.Instance:IsDescendantOf(plr.Character) then
+							shortest = distance2D
+							closest = part
+						end
+					end
+				end
+			end
+		end
+	end
+	return closest
+end
+
+-- Kamera folgt Ziel
+local function AimAt(target, dt)
+	local camPos = Camera.CFrame.Position
+	local dir = (target.Position - camPos).Unit
+	local newCFrame = CFrame.lookAt(camPos, target.Position:Lerp(camPos, 1 - dt * AimAssist.FollowSpeed))
+	Camera.CFrame = newCFrame
+end
+
+--------------------------------------------------
+-- 🎮 HOTKEY
+--------------------------------------------------
+UIS.InputBegan:Connect(function(input, gp)
+	if gp then return end
+	if input.KeyCode == Enum.KeyCode.F then
+		AimAssist.Enabled = not AimAssist.Enabled
+		UpdateStatus()
+		if not AimAssist.Enabled then StopBreathing() end
+	end
+end)
+
+--------------------------------------------------
+-- 🎯 LOOP
+--------------------------------------------------
+local currentTarget = nil
+
+RunService.RenderStepped:Connect(function(dt)
+	if not AimAssist.Enabled then
+		currentTarget = nil
+		Circle.BorderColor3 = Color3.fromRGB(0, 200, 255)
+		return
+	end
+
+	-- Neues Ziel falls nötig
+	if not currentTarget or not currentTarget:IsDescendantOf(workspace) then
+		currentTarget = GetClosestTarget()
+		if currentTarget then StartBreathing() else StopBreathing() end
+	end
+
+	if not currentTarget then
+		Circle.BorderColor3 = Color3.fromRGB(0, 200, 255)
+		return
+	end
+
+	-- Prüfen ob Ziel tot
+	local humanoid = currentTarget:FindFirstAncestorOfClass("Model"):FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Health <= 0 then
+		PulseHit() --🟢 grüner Treffer-Pulse
+		currentTarget = nil
+		StopBreathing()
+		return
+	end
+
+	-- Ziel folgen
+	AimAt(currentTarget, dt)
+	Circle.BorderColor3 = Color3.fromRGB(0, 255, 100)
+end)
