@@ -146,7 +146,7 @@ end
 --------------------------------------------------
 UIS.InputBegan:Connect(function(input, gp)
 	if gp then return end
-	if input.KeyCode == Enum.KeyCode.F then
+	if input.KeyCode == Enum.KeyCode.T then
 		AimAssist.Enabled = not AimAssist.Enabled
 		UpdateStatus()
 		if not AimAssist.Enabled then StopBreathing() end
